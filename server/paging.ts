@@ -10,7 +10,7 @@ export type SearchParams = Record<string, string | number>;
  */
 export interface PagingClient {
   /** Re-run the search with extra query parameters. */
-  search(token: AuthorizationToken, params: SearchParams): Promise<{ token: AuthorizationToken, response?: { data?: any } }>;
+  search(token: AuthorizationToken, params: SearchParams): Promise<{ token: AuthorizationToken, response?: { status?: number, data?: any } }>;
   /** URL of the bundle's "next" link, or null. */
   extractNextPageUrl(bundle: any): string | null;
   /**
@@ -18,7 +18,7 @@ export interface PagingClient {
    * their links than the API is served from (the NC sandbox links to its auth
    * host), so implementations should resolve the link's path against the API.
    */
-  fetchPage(token: AuthorizationToken, url: string): Promise<{ token: AuthorizationToken, response?: { data?: any } }>;
+  fetchPage(token: AuthorizationToken, url: string): Promise<{ token: AuthorizationToken, response?: { status?: number, data?: any } }>;
 }
 
 // Upper bound on records requested in one call by the _count fallback.
@@ -224,4 +224,51 @@ async function tryParameterPaging(
 
   console.log(`${label} paging: using ${bestStrategy} (${best.length} of ${total} records).`);
   return { token: currentToken, data: mergedBundle(firstPage, best) };
+}
+
+/**
+ * Build the URL for page `page` of a search from the bundle's own paging links
+ * (the NC sandbox links pages as "?operation=search&page=N", numbered from 1).
+ * Returns null when the bundle has no link carrying a "page" parameter, or the
+ * page is out of range.
+ */
+export function pageUrl(bundle: any, page: number): string | null {
+  if (!Number.isInteger(page) || page < 1 || page > lastPage(bundle)) {
+    return null;
+  }
+  const links: any[] = Array.isArray(bundle?.link) ? bundle.link : [];
+  for (const relation of ["next", "first", "last"]) {
+    const link = links.find((l) => l?.relation === relation && typeof l.url === "string");
+    if (!link) {
+      continue;
+    }
+    let url: URL;
+    try {
+      url = new URL(link.url);
+    } catch {
+      continue;
+    }
+    if (url.searchParams.has("page")) {
+      url.searchParams.set("page", String(page));
+      return url.toString();
+    }
+  }
+  return null;
+}
+
+/** The last page number, from the "last" link if present, else total / page size. */
+export function lastPage(bundle: any): number {
+  const last = (Array.isArray(bundle?.link) ? bundle.link : []).find((l: any) => l?.relation === "last");
+  if (last) {
+    try {
+      const n = Number(new URL(last.url).searchParams.get("page"));
+      if (Number.isInteger(n) && n >= 1) {
+        return n;
+      }
+    } catch {
+      // fall through to computing from total
+    }
+  }
+  const pageSize = entriesOf(bundle).length;
+  return pageSize > 0 ? Math.ceil(totalOf(bundle) / pageSize) : 1;
 }
