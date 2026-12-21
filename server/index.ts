@@ -1,6 +1,7 @@
 import express, {Request, Response} from "express";
 import cors from "cors";
 import {AuthorizationToken, BlueButton} from "./sdk";
+import {getAllRecords, pageUrl, PagingClient} from "./paging";
 import * as fs from "fs";
 
 interface User {
@@ -100,6 +101,18 @@ app.post("/api/authorize/beneficiary", async (req: Request, res: Response) => {
 
 });
 
+// lets the paging helpers re-run the EOB search with extra query parameters
+// and fetch the pages that paging links point to
+const fhirPagingClient: PagingClient = {
+  search: (token, params) => bb.getExplanationOfBenefitData(token, { params }),
+  extractNextPageUrl: (bundle) => bb.extractNextPageUrl(bundle),
+  // request the link's path and query from the API host, whatever host the link names
+  fetchPage: (token, url) => {
+    const link = new URL(url);
+    return bb.getCustomData(`${link.pathname.replace(/^\//, "")}${link.search}`, token);
+  },
+};
+
 // auth flow: oauth2 call back
 app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
     (async (req: Request, res: Response) => {
@@ -136,7 +149,9 @@ app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
               const coverageResults = await bb.getCoverageData(authToken);
               const diagnosticReportResults = await bb.getDiagnosticReportData(authToken);
               const encounterResults = await bb.getEncounterData(authToken);
-              const eobResults = await bb.getExplanationOfBenefitData(authToken);
+              const eobFirstPage = await bb.getExplanationOfBenefitData(authToken);
+              const eobResults = await getAllRecords(eobFirstPage.response?.data, eobFirstPage.token, fhirPagingClient, "EOB");
+              authToken = eobResults.token;
               const insurancePlanResults = await bb.getInsurancePlanData(authToken);
               const locationResults = await bb.getLocationData(authToken);
               const medicationRequestResults = await bb.getMedicationRequestData(authToken);
@@ -158,7 +173,7 @@ app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
               loggedInUser.coverageData = coverageResults.response?.data;
               loggedInUser.diagnosticReportData = diagnosticReportResults.response?.data;
               loggedInUser.encounterData = encounterResults.response?.data;
-              loggedInUser.eobData = eobResults.response?.data;
+              loggedInUser.eobData = eobResults.data;
               loggedInUser.insurancePlanData = insurancePlanResults.response?.data;
               loggedInUser.locationData = locationResults.response?.data;
               loggedInUser.medicationRequestData = medicationRequestResults.response?.data;
@@ -218,6 +233,51 @@ function loadDataFile(dataset_name: string, resource_file_name: string): any {
 /**
  * Data endpoints
  */
+
+// Resources that page on demand: page 1 is the bundle fetched at login, and
+// "?page=N" fetches page N from the FHIR server using the bundle's own paging
+// links. (EOB is excluded: every EOB page is fetched at login instead.)
+const PAGED_RESOURCES: Record<string, keyof User> = {
+  condition: "conditionData",
+  coverage: "coverageData",
+  diagnosticReport: "diagnosticReportData",
+  encounter: "encounterData",
+  insurancePlan: "insurancePlanData",
+  location: "locationData",
+  medicationRequest: "medicationRequestData",
+  observation: "observationData",
+  organization: "organizationData",
+  organizationAffiliation: "organizationAffiliationData",
+  patient: "patientData",
+  practitioner: "practitionerData",
+  practitionerRole: "practitionerRoleData",
+  procedure: "procedureData",
+  serviceRequest: "serviceRequestData",
+  visionPrescription: "visionPrescriptionData",
+};
+
+app.get("/api/data/:resource", (req: Request, res: Response, next) => {
+  const key = PAGED_RESOURCES[req.params.resource];
+  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+  if (!key || page === 1) {
+    return next();
+  }
+  const url = pageUrl(loggedInUser[key], page);
+  if (!url || !loggedInUser.authToken) {
+    res.status(400).json({ message: `page ${req.query.page} is not available for ${req.params.resource}` });
+    return;
+  }
+  fhirPagingClient.fetchPage(loggedInUser.authToken, url)
+    .then(result => {
+      loggedInUser.authToken = result.token; // may have been refreshed
+      authToken = result.token;
+      res.status(result.response?.status ?? 502).json(result.response?.data ?? {});
+    })
+    .catch(e => {
+      process.stdout.write(`Failed to fetch ${url}: ${e}\n`);
+      res.status(502).json({ message: `could not fetch page ${page} of ${req.params.resource}` });
+    });
+});
 
 app.get("/api/data/condition", (req: Request, res: Response) => {
   if (loggedInUser.conditionData) {

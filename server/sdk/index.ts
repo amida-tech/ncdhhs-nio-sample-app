@@ -588,7 +588,7 @@ export class BlueButton {
     const pages = [bundle];
     let pageURL = this.extractNextPageUrl(bundle);
     while (pageURL) {
-      const eobNextPage = await this.getCustomData(pageURL, authToken);
+      const eobNextPage = await this.getCustomData(pageURL, at);
       at = eobNextPage.token;
       bundle = eobNextPage.response?.data;
       pages.push(bundle);

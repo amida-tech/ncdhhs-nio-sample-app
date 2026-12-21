@@ -1,6 +1,6 @@
 import { Table, TableBody, TableCaption, TableRow, TableCell, TableHead, Tabs, TabPanel } from '@cmsgov/design-system';
-import React, { useEffect, useState } from 'react';
-import * as process from 'process';
+import React from 'react';
+import { BundleFooter, BundleHeader, useFHIRBundle } from './bundlePaging';
 import ReactJson from 'react-json-view';
 import { Procedure } from 'fhir/r4';
 
@@ -15,35 +15,9 @@ export type ErrorResponse = {
 }
 
 export default function FHIRProcedure() {
-    const [bundleRecords, setBundleRecords] = useState<FHIRRecord[]>([]);
-    const [bundleCount, setBundleCount] = useState(0)
-    const [message, setMessage] = useState<ErrorResponse>();
-
-    useEffect(() => {
-        const test_url = process.env.TEST_APP_API_URL ? process.env.TEST_APP_API_URL : '';
-
-        // get coverage data
-        fetch(`${test_url}/api/data/procedure`)
-            .then(res => {
-                return res.json();
-            }).then(fhirData => {
-                if (fhirData.resourceType === "Bundle") {
-                    setBundleCount(fhirData.total)
-                    const records: FHIRRecord[] = fhirData.entry.map((resourceData: any) => {
-                        return {
-                            fullUrl: resourceData.fullUrl,
-                            resource: resourceData.resource
-                        }
-                    });
-                    setBundleRecords(records);
-                }
-                else {
-                    if (fhirData.resourceType === "OperationOutcome") {
-                        setMessage({ "type": fhirData.issue[0].details.coding[0].code, "content": fhirData.issue[0].details.coding[0].system || "Unknown" })
-                    }
-                }
-            });
-    }, [])
+    const bundle = useFHIRBundle<FHIRRecord['resource']>('procedure');
+    const bundleRecords: FHIRRecord[] = bundle.records;
+    const message = bundle.message;
 
     if (message) {
         return (
@@ -72,10 +46,10 @@ export default function FHIRProcedure() {
     } else {
         return (
             <div className="ds-u-display--flex ds-u-flex-direction--column ds-u-lg-flex-direction--row ds-u-flex-wrap--nowrap ds-u-lg-flex-wrap--wrap">
-                <div className="ds-l-col--12"><h3>Total Records: {bundleCount}{bundleCount > 10 && ', displaying first 10'}</h3></div>
+                <BundleHeader bundle={bundle} label="Procedures" />
                 {bundleRecords.map(record => {
                     return (
-                        <div className="default-card ds-u-margin--2">
+                        <div key={record.fullUrl} className="default-card ds-u-margin--2">
                             <Tabs>
                                 <TabPanel key="display" id="display" tab="Display">
                                     <Table>
@@ -130,6 +104,7 @@ export default function FHIRProcedure() {
                         </div>
                     )
                 })}
+                <BundleFooter bundle={bundle} label="Procedures" />
             </div>
         )
     };
