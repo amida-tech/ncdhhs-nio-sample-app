@@ -417,16 +417,23 @@ export class BlueButton {
    * @param config - extra request parameters
    * @returns authToken and profile
    */
-  async getProfileData(
+  getProfileData(
     authToken: AuthorizationToken,
     config: AxiosRequestConfig = {}
   ) {
-    return await getFhirResource(
-      FhirResourceType.Profile,
-      authToken,
-      this,
-      config
-    );
+
+    return {
+      response: {
+        data: {
+          updated_at: authToken.idToken.updatedAt,
+          fhirUser: authToken.idToken.fhirUser,
+          user_authorizations: authToken.idToken.userAuthorizations,
+          given_name: authToken.idToken.givenName,
+          family_name: authToken.idToken.familyName,
+          name: authToken.idToken.name
+        }
+      }
+    }
   }
 
   /**
