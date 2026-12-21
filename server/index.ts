@@ -1,6 +1,7 @@
 import express, {Request, Response} from "express";
 import cors from "cors";
 import {AuthorizationToken, BlueButton} from "./sdk";
+import {getAllRecords, PagingClient} from "./paging";
 import * as fs from "fs";
 
 interface User {
@@ -100,25 +101,16 @@ app.post("/api/authorize/beneficiary", async (req: Request, res: Response) => {
 
 });
 
-/**
- * Follow a FHIR searchset Bundle's "next" links and merge every page's entries
- * into a single Bundle, so the client can show (and paginate) all records
- * instead of only the first page the API returns.
- */
-async function getAllPagesAsBundle(firstPage: any, token: AuthorizationToken) {
-  if (bb.extractNextPageUrl(firstPage) === null) {
-    return { token, data: firstPage };
-  }
-  const { token: newToken, pages } = await bb.getPages(firstPage, token);
-  const entry = pages.flatMap((page: any) =>
-    page?.resourceType === "Bundle" && Array.isArray(page.entry) ? page.entry : []
-  );
-  const { link, ...rest } = firstPage;
-  return {
-    token: newToken,
-    data: { ...rest, total: firstPage.total ?? entry.length, entry },
-  };
-}
+// lets the paging helpers re-run the EOB search with extra query parameters
+const eobPagingClient: PagingClient = {
+  search: (token, params) => bb.getExplanationOfBenefitData(token, { params }),
+  extractNextPageUrl: (bundle) => bb.extractNextPageUrl(bundle),
+  // request the link's path and query from the API host, whatever host the link names
+  fetchPage: (token, url) => {
+    const link = new URL(url);
+    return bb.getCustomData(`${link.pathname.replace(/^\//, "")}${link.search}`, token);
+  },
+};
 
 // auth flow: oauth2 call back
 app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
@@ -157,7 +149,7 @@ app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
               const diagnosticReportResults = await bb.getDiagnosticReportData(authToken);
               const encounterResults = await bb.getEncounterData(authToken);
               const eobFirstPage = await bb.getExplanationOfBenefitData(authToken);
-              const eobResults = await getAllPagesAsBundle(eobFirstPage.response?.data, eobFirstPage.token);
+              const eobResults = await getAllRecords(eobFirstPage.response?.data, eobFirstPage.token, eobPagingClient, "EOB");
               authToken = eobResults.token;
               const insurancePlanResults = await bb.getInsurancePlanData(authToken);
               const locationResults = await bb.getLocationData(authToken);
