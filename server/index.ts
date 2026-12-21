@@ -100,6 +100,26 @@ app.post("/api/authorize/beneficiary", async (req: Request, res: Response) => {
 
 });
 
+/**
+ * Follow a FHIR searchset Bundle's "next" links and merge every page's entries
+ * into a single Bundle, so the client can show (and paginate) all records
+ * instead of only the first page the API returns.
+ */
+async function getAllPagesAsBundle(firstPage: any, token: AuthorizationToken) {
+  if (bb.extractNextPageUrl(firstPage) === null) {
+    return { token, data: firstPage };
+  }
+  const { token: newToken, pages } = await bb.getPages(firstPage, token);
+  const entry = pages.flatMap((page: any) =>
+    page?.resourceType === "Bundle" && Array.isArray(page.entry) ? page.entry : []
+  );
+  const { link, ...rest } = firstPage;
+  return {
+    token: newToken,
+    data: { ...rest, total: firstPage.total ?? entry.length, entry },
+  };
+}
+
 // auth flow: oauth2 call back
 app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
     (async (req: Request, res: Response) => {
@@ -136,7 +156,9 @@ app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
               const coverageResults = await bb.getCoverageData(authToken);
               const diagnosticReportResults = await bb.getDiagnosticReportData(authToken);
               const encounterResults = await bb.getEncounterData(authToken);
-              const eobResults = await bb.getExplanationOfBenefitData(authToken);
+              const eobFirstPage = await bb.getExplanationOfBenefitData(authToken);
+              const eobResults = await getAllPagesAsBundle(eobFirstPage.response?.data, eobFirstPage.token);
+              authToken = eobResults.token;
               const insurancePlanResults = await bb.getInsurancePlanData(authToken);
               const locationResults = await bb.getLocationData(authToken);
               const medicationRequestResults = await bb.getMedicationRequestData(authToken);
@@ -158,7 +180,7 @@ app.get("/api/bluebutton/callback", (req: Request, res: Response) => {
               loggedInUser.coverageData = coverageResults.response?.data;
               loggedInUser.diagnosticReportData = diagnosticReportResults.response?.data;
               loggedInUser.encounterData = encounterResults.response?.data;
-              loggedInUser.eobData = eobResults.response?.data;
+              loggedInUser.eobData = eobResults.data;
               loggedInUser.insurancePlanData = insurancePlanResults.response?.data;
               loggedInUser.locationData = locationResults.response?.data;
               loggedInUser.medicationRequestData = medicationRequestResults.response?.data;

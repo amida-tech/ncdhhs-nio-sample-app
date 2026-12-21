@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import FHIRExplanationOfBenefit, { isPriorAuthorization } from './explanationOfBenefit';
 
@@ -82,14 +82,14 @@ describe('FHIRExplanationOfBenefit', () => {
         expect(await screen.findByText('Total Records: 3')).toBeInTheDocument();
 
         const priorAuths = screen.getByRole('region', { name: 'Prior Authorizations' });
-        expect(within(priorAuths).getByText('Prior Authorizations Displayed: 1')).toBeInTheDocument();
+        expect(within(priorAuths).getByText('Prior Authorizations: 1')).toBeInTheDocument();
         expect(within(priorAuths).getByText('pa-1')).toBeInTheDocument();
         expect(within(priorAuths).getByText('AUTH-123')).toBeInTheDocument();
         expect(within(priorAuths).getByText('queued')).toBeInTheDocument();
         expect(within(priorAuths).queryByText('claim-1')).not.toBeInTheDocument();
 
         const eobs = screen.getByRole('region', { name: 'Explanations Of Benefits' });
-        expect(within(eobs).getByText('Explanations Of Benefits Displayed: 2')).toBeInTheDocument();
+        expect(within(eobs).getByText('Explanations Of Benefits: 2')).toBeInTheDocument();
         expect(within(eobs).getByText('claim-1')).toBeInTheDocument();
         expect(within(eobs).getByText('claim-2')).toBeInTheDocument();
         expect(within(eobs).queryByText('pa-1')).not.toBeInTheDocument();
@@ -99,9 +99,41 @@ describe('FHIRExplanationOfBenefit', () => {
         mockFetch({ ...eobBundle, total: 2, entry: eobBundle.entry.filter(e => e.resource.use === 'claim') });
         render(<FHIRExplanationOfBenefit />);
 
-        expect(await screen.findByText('Explanations Of Benefits Displayed: 2')).toBeInTheDocument();
-        expect(screen.getByText('Prior Authorizations Displayed: 0')).toBeInTheDocument();
+        expect(await screen.findByText('Explanations Of Benefits: 2')).toBeInTheDocument();
+        expect(screen.getByText('Prior Authorizations: 0')).toBeInTheDocument();
         expect(screen.getByText('No prior authorizations found.')).toBeInTheDocument();
+    });
+
+    test('paginates each section 10 records at a time', async () => {
+        const claims = Array.from({ length: 23 }, (_, i) => ({
+            fullUrl: `https://example.org/fhir/ExplanationOfBenefit/claim-${i + 1}`,
+            resource: {
+                resourceType: 'ExplanationOfBenefit',
+                id: `claim-${i + 1}`,
+                status: 'active',
+                type: typeCoding('professional'),
+                use: 'claim',
+                outcome: 'complete',
+                created: '2024-01-01',
+            },
+        }));
+        mockFetch({ resourceType: 'Bundle', total: 24, entry: [eobBundle.entry[1], ...claims] });
+        render(<FHIRExplanationOfBenefit />);
+
+        expect(await screen.findByText('Total Records: 24')).toBeInTheDocument();
+        const eobs = screen.getByRole('region', { name: 'Explanations Of Benefits' });
+        expect(within(eobs).getByText('Explanations Of Benefits: 23 (showing 1-10)')).toBeInTheDocument();
+        expect(within(eobs).getByText('claim-10')).toBeInTheDocument();
+        expect(within(eobs).queryByText('claim-11')).not.toBeInTheDocument();
+
+        // the prior authorization section fits on one page, so it has no pager
+        const priorAuths = screen.getByRole('region', { name: 'Prior Authorizations' });
+        expect(within(priorAuths).queryByRole('navigation')).not.toBeInTheDocument();
+
+        fireEvent.click(within(eobs).getAllByRole('link', { name: 'page 3' })[0]);
+        expect(within(eobs).getByText('Explanations Of Benefits: 23 (showing 21-23)')).toBeInTheDocument();
+        expect(within(eobs).getByText('claim-23')).toBeInTheDocument();
+        expect(within(eobs).queryByText('claim-10')).not.toBeInTheDocument();
     });
 
     test('renders an OperationOutcome as an error table', async () => {

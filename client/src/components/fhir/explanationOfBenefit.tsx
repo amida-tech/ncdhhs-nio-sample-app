@@ -1,4 +1,4 @@
-import { Table, TableBody, TableCaption, TableRow, TableCell, TableHead, Tabs, TabPanel } from '@cmsgov/design-system';
+import { Pagination, Table, TableBody, TableCaption, TableRow, TableCell, TableHead, Tabs, TabPanel } from '@cmsgov/design-system';
 import React, { useEffect, useState } from 'react';
 import * as process from 'process';
 import ReactJson from 'react-json-view';
@@ -13,6 +13,8 @@ export type ErrorResponse = {
     type: string,
     content: string,
 }
+
+export const PAGE_SIZE = 10;
 
 // FHIR R4 ExplanationOfBenefit.use distinguishes prior authorizations
 // ("preauthorization") from adjudicated claims ("claim") and predeterminations.
@@ -87,15 +89,43 @@ function RecordSection({ title, records, rowsFor, emptyMessage }: {
     rowsFor: (eob: ExplanationOfBenefit) => DetailRow[],
     emptyMessage: string,
 }) {
+    const [currentPage, setCurrentPage] = useState(1);
+    const totalPages = Math.max(1, Math.ceil(records.length / PAGE_SIZE));
+    const page = Math.min(currentPage, totalPages);
+    const firstIndex = (page - 1) * PAGE_SIZE;
+    const pageRecords = records.slice(firstIndex, firstIndex + PAGE_SIZE);
+
+    const pager = totalPages > 1 && (
+        <div className="ds-l-col--12">
+            <Pagination
+                ariaLabel={`${title} pages`}
+                currentPage={page}
+                totalPages={totalPages}
+                renderHref={() => '#'}
+                onPageChange={(evt, newPage) => {
+                    evt.preventDefault();
+                    setCurrentPage(newPage);
+                }}
+            />
+        </div>
+    );
+
     return (
         <section aria-label={title}>
             <h2>{title}</h2>
             <div className="ds-u-display--flex ds-u-flex-direction--column ds-u-lg-flex-direction--row ds-u-flex-wrap--nowrap ds-u-lg-flex-wrap--wrap">
-                <div className="ds-l-col--12"><h3>{title} Displayed: {records.length}</h3></div>
+                <div className="ds-l-col--12">
+                    <h3>
+                        {title}: {records.length}
+                        {totalPages > 1 && ` (showing ${firstIndex + 1}-${firstIndex + pageRecords.length})`}
+                    </h3>
+                </div>
                 {records.length === 0 && <div className="ds-l-col--12"><p>{emptyMessage}</p></div>}
-                {records.map(record => (
+                {pager}
+                {pageRecords.map(record => (
                     <RecordCard key={record.fullUrl} record={record} rows={rowsFor(record.resource)} />
                 ))}
+                {pager}
             </div>
         </section>
     );
@@ -162,7 +192,7 @@ export default function FHIRExplanationOfBenefit() {
 
     return (
         <div>
-            <h3>Total Records: {bundleCount}{bundleCount > 10 && ', displaying first 10'}</h3>
+            <h3>Total Records: {bundleCount}</h3>
             <RecordSection
                 title="Prior Authorizations"
                 records={priorAuthorizations}
