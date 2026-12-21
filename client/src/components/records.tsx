@@ -54,8 +54,7 @@ export default function Records() {
                 </TabPanel>
                 <TabPanel id="administrative" tab="Administrative Records">
                       <div>
-                        <h2>Explanations Of Benefits</h2>     
-                        <FHIRExplanationOfBenefit /> 
+                        <FHIRExplanationOfBenefit />
                         <h2>Coverages</h2>     
                         <FHIRCoverage /> 
                       </div>
